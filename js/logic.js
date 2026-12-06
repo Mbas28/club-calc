@@ -64,7 +64,7 @@ export function holidayLabel(settings, bankHols, d) {
 // State of one toggle: 'on' | 'off' | 'ghost' | 'missed' | 'none'
 export function toggleState(S, bankHols, d, c, k, now = today()) {
   const t = S.ticks.get(tickId(d, c, k));
-  if (t) return t.on ? 'on' : 'off';
+  if (t) return t.on ? 'on' : t.plan ? (d < now ? 'missed' : 'ghost') : 'off';
   const pat = S.settings.pattern?.[c]?.[k];
   const wi = weekdayIdx(d);
   const club = S.settings.clubs[k];

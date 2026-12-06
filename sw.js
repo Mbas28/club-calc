@@ -1,5 +1,5 @@
 // School Club Calculator service worker. Bump VERSION on every release.
-const VERSION = '1.0.4';
+const VERSION = '1.0.5';
 const CACHE = `clubcalc-${VERSION}`;
 const SHELL = ['./', './index.html', './styles.css', './config.js', './js/app.js', './js/logic.js', './js/store.js', './js/crypto.js',
   './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
