@@ -3,7 +3,7 @@ import * as L from './logic.js';
 import * as C from './crypto.js';
 import { createStore } from './store.js';
 
-export const VERSION = '1.0.3';
+export const VERSION = '1.0.4';
 const APP = 'School Club Calculator';
 
 // ---------- helpers ----------
@@ -278,7 +278,7 @@ function viewMoney() {
       <div class="small">${balText(b)} <span class="muted">· this month ${st.sessions.length} day${st.sessions.length === 1 ? '' : 's'} = ${L.money(st.sessTotal)}</span></div>
       <div class="btns"><button class="btn primary" data-act="pay" data-k="${k}">${b < 0 ? `Settle ${L.money(b)}` : 'Add payment'}</button>
         <button class="btn" data-act="statement" data-k="${k}">Statement</button>
-        <button class="btn wide" data-act="match" data-k="${k}">Match school’s balance</button></div>
+        <button class="btn wide" data-act="match" data-k="${k}">Set balance</button></div>
       ${recent.length ? `<div class="list">${recent.map(e => `<div class="li"><div class="grow"><div>${e.type === 'adj' ? 'Adjustment' : 'Payment'}${e.note ? ` · <span class="muted">${esc(e.note)}</span>` : ''}</div>
         <div class="muted tiny">${L.fmtDate(e.date)} · ${esc(e.by || '')}</div></div>
         <div class="amt ${e.pence < 0 ? 'bad' : 'ok'}">${e.pence < 0 ? '−' : '+'}${L.money(e.pence)}</div>
@@ -300,7 +300,8 @@ function paySheet(k) {
       <div class="two"><label class="field"><span>Date paid</span><input id="pd" type="date" value="${L.today()}" max="${L.today()}"></label>
       <label class="field"><span>Note (optional)</span><input id="pn" placeholder="ParentPay" autocomplete="off"></label></div>
       <div class="err" id="perr"></div>
-      <button class="btn ${owe ? '' : 'primary'} block" type="submit">Save payment</button></form>`);
+      <button class="btn ${owe ? '' : 'primary'} block" type="submit">Save payment</button></form>
+    <div class="list" style="margin-top:16px"><button class="li" style="width:100%;text-align:left" data-act="match" data-k="${k}"><span class="grow"><b>Set balance</b><div class="muted tiny">Enter the balance the school has now (credit or owed)</div></span><span class="muted">›</span></button></div>`);
   const save = (p, note) => {
     const d = $('#pd').value;
     if (!d) return ($('#perr').textContent = 'Pick a date.');
@@ -319,8 +320,8 @@ function paySheet(k) {
 
 function matchSheet(k) {
   const cur = L.balance(S, k);
-  sheet(`<h2>Match school’s balance</h2>
-    <p class="muted small">The app shows ${cur < 0 ? `you owe ${L.money(cur)}` : `${L.money(cur)} in credit`} for ${esc(clubName(k))}. Enter what the school says. A labelled adjustment is added so the totals match; nothing else changes.</p>
+  sheet(`<h2>Set balance · ${esc(clubName(k))}</h2>
+    <p class="muted small">The app shows ${cur < 0 ? `you owe ${L.money(cur)}` : `${L.money(cur)} in credit`} for ${esc(clubName(k))}. Enter the balance the school has now. The app adds a labelled adjustment so it matches; your ticks and payments stay as they are.</p>
     <form id="mF">
       <div class="seg" id="mseg" style="margin-bottom:10px"><button type="button" data-v="1" class="sel">In credit</button><button type="button" data-v="-1">I owe</button></div>
       <label class="field"><span>School’s figure (£)</span><input id="ma" inputmode="decimal" placeholder="0.00" autocomplete="off"></label>
@@ -334,7 +335,7 @@ function matchSheet(k) {
     if (p === null) return ($('#merr').textContent = 'Enter an amount like 12.50 (or 0).');
     const diff = sign * p - cur;
     if (diff === 0) { closeSheet(); return toast('Already matches the school'); }
-    store.addEntry(key, { club: k, date: L.today(), pence: diff, type: 'adj', note: 'Matched school balance', by: device(), at: Date.now() }).catch(syncErr);
+    store.addEntry(key, { club: k, date: L.today(), pence: diff, type: 'adj', note: 'Balance set', by: device(), at: Date.now() }).catch(syncErr);
     closeSheet(); toast(`Adjustment of ${diff < 0 ? '−' : '+'}${L.money(diff)} added`);
   };
 }
