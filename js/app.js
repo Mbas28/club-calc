@@ -3,7 +3,7 @@ import * as L from './logic.js';
 import * as C from './crypto.js';
 import { createStore } from './store.js';
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.0.1';
 const APP = 'School Club Calculator';
 
 // ---------- helpers ----------
@@ -168,7 +168,11 @@ const familyLink = code => `${location.origin}${location.pathname}#c=${C.fmtCode
 function openFamily() {
   if (unsub) unsub();
   $('#app').innerHTML = `<div class="boot"><img src="icons/icon-192.png" alt="" width="72" height="72"><p>Syncing…</p></div>`;
-  unsub = store.listen(key, st => { S = st; render(); }, () => {
+  unsub = store.listen(key, st => {
+    const up = L.pricingUpgrade(st.settings);
+    if (up) { store.saveSettings(key, up).catch(syncErr); return; }
+    S = st; render();
+  }, () => {
     // Family doc gone: PIN was changed on another phone (or data deleted).
     if (unsub) unsub(); unsub = null; S = null; LS.del('cc.key'); key = null;
     LS.get('cc.code') ? joinScreen('The PIN was changed on another phone. Enter the new PIN.') : welcome();
@@ -189,6 +193,8 @@ function render() {
 
 const kids = () => S.settings.children;
 const clubName = k => S.settings.clubs[k].name || L.CLUB_SHORT[k];
+const priceTxt = (c, d) => { const p = L.priceEntry(c, d); return `${L.money(p.pence)} one · ${L.money(L.pairPence(p))} both`; };
+const kidNames = ids => ids.map(id => kids().find(c => c.id === id)?.name || id).join(' & ');
 const balText = p => p >= 0 ? `<span class="ok">In credit</span>` : `<span class="bad">You owe</span>`;
 
 // ---------- calendar ----------
@@ -202,7 +208,7 @@ function viewCalendar() {
   let banners = '';
   for (const k of L.CLUBS) {
     const c = S.settings.clubs[k]; const b = L.balance(S, k);
-    if (!c.prices?.some(p => p.pence > 0)) banners += `<div class="banner"><span class="grow">Set the ${esc(clubName(k))} price per session.</span><button data-act="tab" data-tab="settings">Settings</button></div>`;
+    if (!c.prices?.some(p => p.pence > 0)) banners += `<div class="banner"><span class="grow">Set the ${esc(clubName(k))} prices.</span><button data-act="tab" data-tab="settings">Settings</button></div>`;
     else if (b < (c.low ?? 0)) banners += `<div class="banner bad"><span class="dot ${k}"></span><span class="grow">${esc(clubName(k))}: ${b < 0 ? `you owe ${L.money(b)}` : `only ${L.money(b)} credit left`}</span><button data-act="pay" data-k="${k}">Pay</button></div>`;
   }
   const missed = L.missedCount(S, bankHols, ym, kids(), now);
@@ -267,9 +273,9 @@ function viewMoney() {
     const st = L.statement(S, k, ymNow);
     const recent = [...L.entries(S, k)].reverse().slice(0, 8);
     return `<section class="card club-${k}">
-      <div class="row between"><h2>${esc(clubName(k))}</h2><span class="muted small">${L.money(L.priceOn(c, now))} / session</span></div>
+      <div class="row between"><h2>${esc(clubName(k))}</h2><span class="muted small">${priceTxt(c, now)}</span></div>
       <div class="big ${b < 0 ? 'bad' : ''}" style="margin-top:8px">${b < 0 ? '−' : ''}${L.money(b)}</div>
-      <div class="small">${balText(b)} <span class="muted">· this month ${st.sessions.length} session${st.sessions.length === 1 ? '' : 's'} = ${L.money(st.sessTotal)}</span></div>
+      <div class="small">${balText(b)} <span class="muted">· this month ${st.sessions.length} day${st.sessions.length === 1 ? '' : 's'} = ${L.money(st.sessTotal)}</span></div>
       <div class="btns"><button class="btn primary" data-act="pay" data-k="${k}">Add payment</button>
         <button class="btn" data-act="statement" data-k="${k}">Statement</button>
         <button class="btn wide" data-act="match" data-k="${k}">Match school’s balance</button></div>
@@ -332,9 +338,9 @@ function statementSheet(k, m = L.monthKey(L.today())) {
     <div class="list">
       <div class="li"><span class="grow muted">Balance at start of month</span><span class="amt">${st.opening < 0 ? '−' : ''}${L.money(st.opening)}</span></div>
       ${st.openingIn ? `<div class="li"><span class="grow">Opening balance (${L.fmtDate(st.openingIn.date)})</span><span class="amt">${st.openingIn.pence < 0 ? '−' : '+'}${L.money(st.openingIn.pence)}</span></div>` : ''}
-      ${st.sessions.map(s => `<div class="li"><span class="grow">${L.fmtDate(s.d)} · ${name(s.c)}</span><span class="amt">−${L.money(s.pence)}</span></div>`).join('')}
+      ${st.sessions.map(s => `<div class="li"><span class="grow">${L.fmtDate(s.d)} · ${esc(kidNames(s.kids))}</span><span class="amt">−${L.money(s.pence)}</span></div>`).join('')}
       ${st.entries.map(e => `<div class="li"><span class="grow">${L.fmtDate(e.date)} · ${e.type === 'adj' ? 'Adjustment' : 'Payment'}${e.note ? ` (${esc(e.note)})` : ''}</span><span class="amt ${e.pence < 0 ? 'bad' : 'ok'}">${e.pence < 0 ? '−' : '+'}${L.money(e.pence)}</span></div>`).join('')}
-      <div class="li"><span class="grow muted">${st.sessions.length} sessions</span><span class="amt">−${L.money(st.sessTotal)}</span></div>
+      <div class="li"><span class="grow muted">${st.sessions.length} days</span><span class="amt">−${L.money(st.sessTotal)}</span></div>
       <div class="li"><span class="grow"><b>End of month</b></span><span class="amt ${close < 0 ? 'bad' : 'ok'}">${close < 0 ? 'Owe ' : 'Credit '}${L.money(close)}</span></div>
     </div>
     <div class="btns"><button class="btn" data-act="st-share" data-k="${k}" data-m="${m}">Share as text</button><button class="btn" data-act="st-print" data-k="${k}" data-m="${m}">Save as PDF</button></div>`);
@@ -347,9 +353,9 @@ function statementText(k, m) {
   const lines = [`${clubName(k)} · ${L.fmtMonth(m)}`, `${kids().map(c => c.name).join(' & ')}`, '',
     `Balance at start: ${st.opening < 0 ? 'owed ' : 'credit '}${L.money(st.opening)}`];
   if (st.openingIn) lines.push(`Opening balance ${L.fmtDate(st.openingIn.date)}: ${sg(st.openingIn.pence)}`);
-  if (st.sessions.length) { lines.push('', 'Sessions:'); st.sessions.forEach(s => lines.push(`${L.fmtDate(s.d)}  ${name(s.c)}  ${L.money(s.pence)}`)); }
+  if (st.sessions.length) { lines.push('', 'Sessions:'); st.sessions.forEach(s => lines.push(`${L.fmtDate(s.d)}  ${kidNames(s.kids)}  ${L.money(s.pence)}`)); }
   if (st.entries.length) { lines.push('', 'Payments:'); st.entries.forEach(e => lines.push(`${L.fmtDate(e.date)}  ${e.type === 'adj' ? 'Adjustment' : 'Payment'}${e.note ? ` (${e.note})` : ''}  ${sg(e.pence)}`)); }
-  lines.push('', `Sessions: ${st.sessions.length} = ${L.money(st.sessTotal)}`, `End of month: ${st.closing < 0 ? 'owed ' : 'credit '}${L.money(st.closing)}`);
+  lines.push('', `Days: ${st.sessions.length} = ${L.money(st.sessTotal)}`, `End of month: ${st.closing < 0 ? 'owed ' : 'credit '}${L.money(st.closing)}`);
   return lines.join('\n');
 }
 
@@ -361,7 +367,7 @@ function printStatement(k, m) {
     <table><tr><th>Date</th><th>Item</th><th class="r">Amount</th></tr>
     <tr><td></td><td>Balance at start of month</td><td class="r">${sg(st.opening)}</td></tr>
     ${st.openingIn ? `<tr><td>${L.fmtDate(st.openingIn.date)}</td><td>Opening balance</td><td class="r">${sg(st.openingIn.pence)}</td></tr>` : ''}
-    ${st.sessions.map(s => `<tr><td>${L.fmtDate(s.d)}</td><td>Session · ${name(s.c)}</td><td class="r">−${L.money(s.pence)}</td></tr>`).join('')}
+    ${st.sessions.map(s => `<tr><td>${L.fmtDate(s.d)}</td><td>${esc(kidNames(s.kids))}</td><td class="r">−${L.money(s.pence)}</td></tr>`).join('')}
     ${st.entries.map(e => `<tr><td>${L.fmtDate(e.date)}</td><td>${e.type === 'adj' ? 'Adjustment' : 'Payment'} ${esc(e.note || '')}</td><td class="r">${sg(e.pence)}</td></tr>`).join('')}
     <tr><th></th><th>End of month (${st.closing < 0 ? 'owed' : 'in credit'})</th><th class="r">${L.money(st.closing)}</th></tr></table>
     <p style="font-size:9pt;color:#666">${APP} · v${VERSION} · © 2026 MB</p>`;
@@ -377,9 +383,9 @@ function viewSettings() {
     const prices = [...c.prices].sort((a, b) => a.from.localeCompare(b.from));
     const op = c.opening || { date: L.today(), pence: 0 };
     return `<div class="card club-${k}"><label class="field"><span>Name</span><input data-set="club-name" data-k="${k}" value="${esc(c.name)}"></label>
-      <div class="field"><span>Price per session</span>
-        ${prices.map((p, i) => `<div class="li"><span class="grow">From ${L.fmtDate(p.from, { day: 'numeric', month: 'short', year: 'numeric' })}</span><span class="amt">${L.money(p.pence)}</span>
-          ${prices.length > 1 ? `<button class="x" data-act="del-price" data-k="${k}" data-from="${p.from}" aria-label="Remove">${ICON.x}</button>` : `<button class="x" data-act="edit-price" data-k="${k}" data-from="${p.from}" aria-label="Edit">✎</button>`}</div>`).join('')}
+      <div class="field"><span>Price per day</span>
+        ${prices.map((p, i) => `<div class="li"><span class="grow">From ${L.fmtDate(p.from, { day: 'numeric', month: 'short', year: 'numeric' })}<div class="muted tiny">1 child · both children</div></span><span class="amt">${L.money(p.pence)} · ${L.money(L.pairPence(p))}</span>
+          <button class="x" data-act="edit-price" data-k="${k}" data-from="${p.from}" aria-label="Edit">✎</button>${prices.length > 1 ? `<button class="x" data-act="del-price" data-k="${k}" data-from="${p.from}" aria-label="Remove">${ICON.x}</button>` : ''}</div>`).join('')}
         <button class="btn sm" data-act="add-price" data-k="${k}">${prices.some(p => p.pence > 0) ? 'Price change from a date…' : 'Set price'}</button></div>
       <div class="field"><span>Opening balance (what the school held when you started)</span>
         <div class="two"><input type="date" data-set="op-date" data-k="${k}" value="${op.date}">
@@ -431,19 +437,22 @@ const patch = p => store.saveSettings(key, p).catch(syncErr);
 
 function priceSheet(k, editFrom) {
   const c = S.settings.clubs[k]; const existing = editFrom ? c.prices.find(p => p.from === editFrom) : null;
-  sheet(`<h2>${existing ? 'Set price' : 'New price'} · ${esc(clubName(k))}</h2>
+  const v = p => p ? (p / 100).toFixed(2) : '';
+  sheet(`<h2>${existing ? 'Edit price' : 'New price'} · ${esc(clubName(k))}</h2>
     <form id="prF" style="margin-top:12px"><div class="two">
-      <label class="field"><span>Price per session (£)</span><input id="prA" inputmode="decimal" value="${existing && existing.pence ? (existing.pence / 100).toFixed(2) : ''}" placeholder="4.50"></label>
-      <label class="field"><span>Applies from</span><input id="prD" type="date" value="${existing ? existing.from : L.today()}"></label></div>
-      <p class="muted tiny">Sessions on or after this date use this price. Earlier sessions keep the old price.</p>
-      <div class="err" id="prE"></div><button class="btn primary block" type="submit">Save price</button></form>`);
+      <label class="field"><span>1 child (£)</span><input id="prA" inputmode="decimal" value="${existing ? v(existing.pence) : ''}" placeholder="2.00"></label>
+      <label class="field"><span>Both children (£)</span><input id="prB" inputmode="decimal" value="${existing ? v(L.pairPence(existing)) : ''}" placeholder="3.00"></label></div>
+      <label class="field"><span>Applies from</span><input id="prD" type="date" value="${existing ? existing.from : L.today()}"></label>
+      <p class="muted tiny">Days on or after this date use these prices. Earlier days keep the old prices.</p>
+      <div class="err" id="prE"></div><button class="btn primary block" type="submit">Save prices</button></form>`);
   $('#prF').onsubmit = e => {
     e.preventDefault();
-    const p = L.parsePounds($('#prA').value), d = $('#prD').value;
-    if (!p) return ($('#prE').textContent = 'Enter a price like 4.50.');
+    const one = L.parsePounds($('#prA').value), pair = L.parsePounds($('#prB').value), d = $('#prD').value;
+    if (!one) return ($('#prE').textContent = 'Enter the 1-child price, like 2.00.');
+    if (!pair) return ($('#prE').textContent = 'Enter the both-children price, like 3.00.');
     if (!d) return ($('#prE').textContent = 'Pick a date.');
-    let prices = c.prices.filter(x => x.from !== d && (!existing || x.from !== existing.from));
-    prices.push({ from: d, pence: p });
+    const prices = c.prices.filter(x => x.from !== d && (!existing || x.from !== existing.from));
+    prices.push({ from: d, pence: one, pair });
     patch({ clubs: { [k]: { prices } } }); closeSheet();
   };
 }

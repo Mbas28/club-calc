@@ -40,12 +40,19 @@ export function monthWeeks(ym) {
 
 export const tickId = (d, c, k) => `${d}_${c}_${k}`;
 
-export function priceOn(club, d) {
+// Price for a club on a date for n children attending that day (1 = single, 2+ = sibling price).
+export function priceEntry(club, d) {
   const prices = [...(club.prices || [])].sort((a, b) => a.from.localeCompare(b.from));
-  if (!prices.length) return 0;
-  let p = prices[0].pence;
-  for (const x of prices) if (x.from <= d) p = x.pence;
+  if (!prices.length) return { from: d, pence: 0, pair: 0 };
+  let p = prices[0];
+  for (const x of prices) if (x.from <= d) p = x;
   return p;
+}
+export const pairPence = p => (p.pair ?? p.pence * 2);
+export function priceOn(club, d, n = 1) {
+  if (n <= 0) return 0;
+  const p = priceEntry(club, d);
+  return n >= 2 ? pairPence(p) : p.pence;
 }
 
 export function holidayLabel(settings, bankHols, d) {
@@ -67,18 +74,24 @@ export function toggleState(S, bankHols, d, c, k, now = today()) {
   return 'none';
 }
 
-// Charges = confirmed ticks for a club, on/after opening date, up to today.
+// Charges = one line per day per club: which children attended, and the price for that many.
+// Only confirmed ticks on/after the opening date and up to today count.
 export function sessions(S, k, from = null, to = null, now = today()) {
   const club = S.settings.clubs[k];
   const open = club.opening?.date || '0000-00-00';
-  const out = [];
+  const days = new Map();
   for (const t of S.ticks.values()) {
     if (!t.on || t.k !== k || t.d < open || t.d > now) continue;
     if (from && t.d < from) continue;
     if (to && t.d >= to) continue;
-    out.push({ ...t, pence: priceOn(club, t.d) });
+    if (!days.has(t.d)) days.set(t.d, []);
+    days.get(t.d).push(t.c);
   }
-  return out.sort((a, b) => a.d.localeCompare(b.d) || a.c.localeCompare(b.c));
+  const order = (S.settings.children || []).map(c => c.id);
+  return [...days.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([d, kids]) => {
+    kids.sort((a, b) => order.indexOf(a) - order.indexOf(b));
+    return { d, kids, pence: priceOn(club, d, kids.length) };
+  });
 }
 
 export function entries(S, k, from = null, to = null) {
@@ -120,12 +133,12 @@ export function missedCount(S, bankHols, ym, children, now = today()) {
 
 export function defaultSettings(now = today()) {
   const start = monthStart(monthKey(now));
-  const club = name => ({ name, prices: [{ from: start, pence: 0 }], opening: { date: start, pence: 0 }, low: 500 });
+  const club = (name, one, pair) => ({ name, prices: [{ from: start, pence: one, pair }], opening: { date: start, pence: 0 }, low: 500 });
   const zero = () => [0, 0, 0, 0, 0];
   return {
     app: 'clubcalc', createdAt: Date.now(), lastBackup: null,
     children: [{ id: 'k', name: 'Kenda' }, { id: 'y', name: 'Yosef' }],
-    clubs: { bf: club('Breakfast Club'), as: club('After-school Club') },
+    clubs: { bf: club('Breakfast Club', 200, 300), as: club('After-school Club', 1000, 1800) }, pricing: 2,
     pattern: { k: { bf: zero(), as: zero() }, y: { bf: zero(), as: zero() } },
     holidays: [],
   };
@@ -136,3 +149,17 @@ export const BANK_HOLS_FALLBACK = [
   '2026-01-01', '2026-04-03', '2026-04-06', '2026-05-04', '2026-05-25', '2026-08-31', '2026-12-25', '2026-12-28',
   '2027-01-01', '2027-03-26', '2027-03-29', '2027-05-03', '2027-05-31', '2027-08-30', '2027-12-27', '2027-12-28',
 ].map(date => ({ date }));
+
+// Upgrade older families (v1.0.0 priced per child) to one-child / both-children prices.
+export function pricingUpgrade(settings) {
+  if (settings.pricing === 2) return null;
+  const defaults = { bf: [200, 300], as: [1000, 1800] };
+  const clubs = {};
+  for (const k of CLUBS) {
+    const ps = settings.clubs?.[k]?.prices || [];
+    clubs[k] = { prices: ps.every(p => !p.pence)
+      ? [{ from: ps[0]?.from || monthStart(monthKey(today())), pence: defaults[k][0], pair: defaults[k][1] }]
+      : ps.map(p => ({ ...p, pair: p.pair ?? p.pence * 2 })) };
+  }
+  return { pricing: 2, clubs };
+}
