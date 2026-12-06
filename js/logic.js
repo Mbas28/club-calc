@@ -1,0 +1,138 @@
+// Pure calculation logic for School Club Calculator. No DOM, no Firebase.
+export const CLUBS = ['bf', 'as'];
+export const CLUB_SHORT = { bf: 'Breakfast', as: 'After-school' };
+
+const pad = n => String(n).padStart(2, '0');
+export const ymd = dt => `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
+export const today = () => ymd(new Date());
+export const parseYmd = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+export const weekdayIdx = s => { const g = parseYmd(s).getDay(); return g >= 1 && g <= 5 ? g - 1 : -1; };
+export const addDays = (s, n) => { const d = parseYmd(s); d.setDate(d.getDate() + n); return ymd(d); };
+export const monthKey = s => s.slice(0, 7);
+export const monthStart = ym => `${ym}-01`;
+export const nextMonth = ym => { const [y, m] = ym.split('-').map(Number); return m === 12 ? `${y + 1}-01` : `${y}-${pad(m + 1)}`; };
+export const prevMonth = ym => { const [y, m] = ym.split('-').map(Number); return m === 1 ? `${y - 1}-12` : `${y}-${pad(m - 1)}`; };
+
+const GBP = new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP' });
+export const money = pence => GBP.format(Math.abs(Math.round(pence)) / 100);
+export function parsePounds(str) {
+  const s = String(str ?? '').replace(/[£,\s]/g, '');
+  if (!/^\d+(\.\d{0,2})?$|^\.\d{1,2}$/.test(s)) return null;
+  return Math.round(parseFloat(s) * 100);
+}
+export const fmtDate = (s, opts = { weekday: 'short', day: 'numeric', month: 'short' }) =>
+  parseYmd(s).toLocaleDateString('en-GB', opts);
+export const fmtMonth = ym => parseYmd(monthStart(ym)).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+
+// Weeks of a month, Mon–Fri only. Each week = array of 5 (ymd string or null).
+export function monthWeeks(ym) {
+  const [y, m] = ym.split('-').map(Number);
+  const last = new Date(y, m, 0).getDate();
+  const weeks = []; let week = null; let prevCol = 99;
+  for (let d = 1; d <= last; d++) {
+    const s = `${ym}-${pad(d)}`; const col = weekdayIdx(s);
+    if (col < 0) continue;
+    if (!week || col <= prevCol) { week = [null, null, null, null, null]; weeks.push(week); }
+    week[col] = s; prevCol = col;
+  }
+  return weeks;
+}
+
+export const tickId = (d, c, k) => `${d}_${c}_${k}`;
+
+export function priceOn(club, d) {
+  const prices = [...(club.prices || [])].sort((a, b) => a.from.localeCompare(b.from));
+  if (!prices.length) return 0;
+  let p = prices[0].pence;
+  for (const x of prices) if (x.from <= d) p = x.pence;
+  return p;
+}
+
+export function holidayLabel(settings, bankHols, d) {
+  for (const h of settings.holidays || []) if (d >= h.from && d <= h.to) return h.label || 'Holiday';
+  const b = bankHols.find(x => x.date === d);
+  return b ? 'Bank hol' : null;
+}
+
+// State of one toggle: 'on' | 'off' | 'ghost' | 'missed' | 'none'
+export function toggleState(S, bankHols, d, c, k, now = today()) {
+  const t = S.ticks.get(tickId(d, c, k));
+  if (t) return t.on ? 'on' : 'off';
+  const pat = S.settings.pattern?.[c]?.[k];
+  const wi = weekdayIdx(d);
+  const club = S.settings.clubs[k];
+  if (pat && wi >= 0 && pat[wi] && !holidayLabel(S.settings, bankHols, d) && d >= (club.opening?.date || '0000')) {
+    return d < now ? 'missed' : 'ghost';
+  }
+  return 'none';
+}
+
+// Charges = confirmed ticks for a club, on/after opening date, up to today.
+export function sessions(S, k, from = null, to = null, now = today()) {
+  const club = S.settings.clubs[k];
+  const open = club.opening?.date || '0000-00-00';
+  const out = [];
+  for (const t of S.ticks.values()) {
+    if (!t.on || t.k !== k || t.d < open || t.d > now) continue;
+    if (from && t.d < from) continue;
+    if (to && t.d >= to) continue;
+    out.push({ ...t, pence: priceOn(club, t.d) });
+  }
+  return out.sort((a, b) => a.d.localeCompare(b.d) || a.c.localeCompare(b.c));
+}
+
+export function entries(S, k, from = null, to = null) {
+  const open = S.settings.clubs[k].opening?.date || '0000-00-00';
+  return S.entries
+    .filter(e => e.club === k && e.date >= open && (!from || e.date >= from) && (!to || e.date < to))
+    .sort((a, b) => a.date.localeCompare(b.date) || (a.at || 0) - (b.at || 0));
+}
+
+// Balance in pence: positive = in credit, negative = owe. `before` = exclusive cutoff date.
+export function balance(S, k, before = null, now = today()) {
+  const club = S.settings.clubs[k];
+  let b = 0;
+  if (club.opening && (!before || club.opening.date < before)) b += club.opening.pence || 0;
+  for (const e of entries(S, k, null, before)) b += e.pence;
+  for (const s of sessions(S, k, null, before, now)) b -= s.pence;
+  return b;
+}
+
+export function statement(S, k, ym, now = today()) {
+  const from = monthStart(ym), to = monthStart(nextMonth(ym));
+  const club = S.settings.clubs[k];
+  const openingIn = club.opening && club.opening.pence && club.opening.date >= from && club.opening.date < to;
+  const opening = balance(S, k, from, now);
+  const sess = sessions(S, k, from, to, now);
+  const ents = entries(S, k, from, to);
+  const sessTotal = sess.reduce((a, s) => a + s.pence, 0);
+  const entTotal = ents.reduce((a, e) => a + e.pence, 0);
+  const closing = opening + (openingIn ? club.opening.pence : 0) + entTotal - sessTotal;
+  return { opening, openingIn: openingIn ? club.opening : null, sessions: sess, entries: ents, sessTotal, entTotal, closing };
+}
+
+export function missedCount(S, bankHols, ym, children, now = today()) {
+  let n = 0;
+  for (const w of monthWeeks(ym)) for (const d of w) if (d)
+    for (const c of children) for (const k of CLUBS) if (toggleState(S, bankHols, d, c.id, k, now) === 'missed') n++;
+  return n;
+}
+
+export function defaultSettings(now = today()) {
+  const start = monthStart(monthKey(now));
+  const club = name => ({ name, prices: [{ from: start, pence: 0 }], opening: { date: start, pence: 0 }, low: 500 });
+  const zero = () => [0, 0, 0, 0, 0];
+  return {
+    app: 'clubcalc', createdAt: Date.now(), lastBackup: null,
+    children: [{ id: 'k', name: 'Kenda' }, { id: 'y', name: 'Yosef' }],
+    clubs: { bf: club('Breakfast Club'), as: club('After-school Club') },
+    pattern: { k: { bf: zero(), as: zero() }, y: { bf: zero(), as: zero() } },
+    holidays: [],
+  };
+}
+
+// England & Wales bank holidays fallback (gov.uk list refreshes this at runtime).
+export const BANK_HOLS_FALLBACK = [
+  '2026-01-01', '2026-04-03', '2026-04-06', '2026-05-04', '2026-05-25', '2026-08-31', '2026-12-25', '2026-12-28',
+  '2027-01-01', '2027-03-26', '2027-03-29', '2027-05-03', '2027-05-31', '2027-08-30', '2027-12-27', '2027-12-28',
+].map(date => ({ date }));

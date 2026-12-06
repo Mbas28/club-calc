@@ -1,0 +1,15 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Each family lives under a 32-character key made from the family code + PIN.
+    // Nobody can list families, so the key can't be discovered.
+    match /families/{fid} {
+      allow get, create, update, delete: if request.auth != null && fid.size() == 32;
+      allow list: if false;
+      match /{sub}/{doc} {
+        allow read, write: if request.auth != null && fid.size() == 32
+          && sub in ['ticks', 'entries'];
+      }
+    }
+  }
+}
