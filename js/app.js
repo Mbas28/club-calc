@@ -3,7 +3,7 @@ import * as L from './logic.js';
 import * as C from './crypto.js';
 import { createStore } from './store.js';
 
-export const VERSION = '1.0.4';
+export const VERSION = '1.0.5';
 const APP = 'School Club Calculator';
 
 // ---------- helpers ----------
@@ -228,7 +228,7 @@ function viewCalendar() {
     <div class="chips">${chips}</div>${banners}${confirmBtn}
     <div class="cal-head"><div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div></div>${weeks}
     <div class="legend"><span><i class="sw bf"></i>Breakfast</span><span><i class="sw as"></i>After-school</span>
-      <span><i class="sw gh"></i>Planned</span><span><i class="sw ms"></i>Not confirmed</span></div>
+      <span><i class="sw gh"></i>Planned (not charged)</span><span><i class="sw ms"></i>Not confirmed</span></div>
     <div class="legend"><span>Top row ${esc(k0[0]?.name)} · bottom row ${esc(k0[1]?.name)}</span></div>`;
 }
 
@@ -244,14 +244,22 @@ function cell(d, now) {
 
 function tap(d, c, k) {
   const now = L.today();
-  if (d > now) return toast('You can only tick days that have happened.');
   const id = L.tickId(d, c, k);
   const prev = S.ticks.get(id) || null;
   const st = L.toggleState(S, bankHols, d, c, k, now);
-  const on = st !== 'on';
-  store.setTick(key, id, { d, c, k, on, by: device(), at: Date.now() }).catch(syncErr);
   const name = kids().find(x => x.id === c)?.name;
-  toast(`${name} · ${L.CLUB_SHORT[k]} · ${L.fmtDate(d)} ${on ? 'ticked' : 'unticked'}`, () => {
+  let data, msg;
+  if (d > now) { // future: plan or un-plan; never charged
+    const plan = st !== 'ghost';
+    data = { d, c, k, on: false, plan, by: device(), at: Date.now() };
+    msg = plan ? 'planned' : 'plan removed';
+  } else {
+    const on = st !== 'on';
+    data = { d, c, k, on, plan: false, by: device(), at: Date.now() };
+    msg = on ? 'ticked' : 'unticked';
+  }
+  store.setTick(key, id, data).catch(syncErr);
+  toast(`${name} · ${L.CLUB_SHORT[k]} · ${L.fmtDate(d)} ${msg}`, () => {
     (prev ? store.setTick(key, id, prev) : store.delTick(key, id)).catch(syncErr);
   });
 }
