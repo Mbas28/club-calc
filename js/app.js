@@ -3,7 +3,7 @@ import * as L from './logic.js';
 import * as C from './crypto.js';
 import { createStore } from './store.js';
 
-export const VERSION = '1.0.5';
+export const VERSION = '1.0.6';
 const APP = 'School Club Calculator';
 
 // ---------- helpers ----------
@@ -23,7 +23,9 @@ const ICON = {
   x: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
 };
 
-let store, key = null, S = null, unsub = null;
+let store, key = null, S = null, unsub = null, pendingRender = false;
+const typing = () => { const a = document.activeElement; return !!a && $('#app').contains(a) && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName); };
+document.addEventListener('focusout', () => setTimeout(() => { if (pendingRender && !typing()) { pendingRender = false; render(); } }, 300));
 let tab = 'cal', ym = L.monthKey(L.today());
 let bankHols = loadBankHols();
 const device = () => LS.get('cc.device') || 'This phone';
@@ -74,12 +76,13 @@ function joinScreen(msg = '') {
   const code = LS.get('cc.code') || '';
   lockScreen(`${iosHint()}
     <form id="joinForm">
-      <label class="field"><span>Family code (or paste the whole link)</span><input id="jcode" autocomplete="off" autocapitalize="characters" value="${esc(code ? C.fmtCode(code) : '')}" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"></label>
+      <label class="field"><span>Family code (or paste the whole link)</span><div class="row"><input id="jcode" class="grow" autocomplete="off" autocapitalize="characters" value="${esc(code ? C.fmtCode(code) : '')}" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"><button type="button" class="btn sm" id="jpaste" style="min-height:44px">Paste</button></div></label>
       <label class="field"><span>PIN</span><input id="jpin" class="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="••••"></label>
       <div class="err" id="jerr">${esc(msg)}</div>
       <button class="btn primary block" type="submit">Unlock</button>
     </form>
     <div class="stack" style="margin-top:14px"><button class="btn block" data-act="back-welcome">Back</button></div>`);
+  $('#jpaste').onclick = async () => { try { $('#jcode').value = (await navigator.clipboard.readText()).trim(); } catch { toast('Press and hold in the box, then tap Paste'); } };
   $('#joinForm').onsubmit = async e => {
     e.preventDefault();
     const raw = $('#jcode').value; const mm = raw.match(/c=([0-9A-Za-z-]+)/);
@@ -169,9 +172,11 @@ function openFamily() {
   if (unsub) unsub();
   $('#app').innerHTML = `<div class="boot"><img src="icons/icon-192.png" alt="" width="72" height="72"><p>Syncing…</p></div>`;
   unsub = store.listen(key, st => {
-    const up = L.pricingUpgrade(st.settings);
+    const up = L.settingsUpgrade(st.settings);
     if (up) { store.saveSettings(key, up).catch(syncErr); return; }
-    S = st; render();
+    S = st;
+    if (typing()) { pendingRender = true; return; }
+    render();
   }, () => {
     // Family doc gone: PIN was changed on another phone (or data deleted).
     if (unsub) unsub(); unsub = null; S = null; LS.del('cc.key'); key = null;
@@ -209,7 +214,7 @@ function viewCalendar() {
   for (const k of L.CLUBS) {
     const c = S.settings.clubs[k]; const b = L.balance(S, k);
     if (!c.prices?.some(p => p.pence > 0)) banners += `<div class="banner"><span class="grow">Set the ${esc(clubName(k))} prices.</span><button data-act="tab" data-tab="settings">Settings</button></div>`;
-    else if (b < (c.low ?? 0)) banners += `<div class="banner bad"><span class="dot ${k}"></span><span class="grow">${esc(clubName(k))}: ${b < 0 ? `you owe ${L.money(b)}` : `only ${L.money(b)} credit left`}</span><button data-act="pay" data-k="${k}">Pay</button></div>`;
+    else if (L.hasActivity(S, k) && b < (c.low ?? 0)) banners += `<div class="banner bad"><span class="dot ${k}"></span><span class="grow">${esc(clubName(k))}: ${b < 0 ? `you owe ${L.money(b)}` : `only ${L.money(b)} credit left`}</span><button data-act="pay" data-k="${k}">Pay</button></div>`;
   }
   const missed = L.missedCount(S, bankHols, ym, kids(), now);
   if (missed) banners += `<div class="banner warn"><span class="grow">${missed} planned session${missed > 1 ? 's' : ''} this month not confirmed. Tap the dashed boxes with a dot that did happen.</span></div>`;
@@ -235,15 +240,17 @@ function viewCalendar() {
 function cell(d, now) {
   const hol = L.holidayLabel(S.settings, bankHols, d);
   const cls = ['cell', d === now && 'today', d > now && 'future', hol && 'hol'].filter(Boolean).join(' ');
+  const ini = L.initials(kids());
   const tg = kids().map(c => L.CLUBS.map(k => {
-    const st = L.toggleState(S, bankHols, d, c.id, k, now);
-    return `<button class="t ${k} ${st}" data-t="${d}|${c.id}|${k}" aria-label="${esc(c.name)} ${L.CLUB_SHORT[k]} ${d} ${st}">${esc((c.name || '?')[0])}</button>`;
+    const st = L.beforeStart(S, k, d) ? 'pre' : L.toggleState(S, bankHols, d, c.id, k, now);
+    return `<button class="t ${k} ${st}" data-t="${d}|${c.id}|${k}" aria-label="${esc(c.name)} ${L.CLUB_SHORT[k]} ${d} ${st}">${esc(ini[c.id])}</button>`;
   }).join('')).join('');
   return `<div class="${cls}"><div class="dn"><span>${Number(d.slice(8))}</span>${hol ? `<span class="hl">${esc(hol)}</span>` : ''}</div><div class="tg">${tg}</div></div>`;
 }
 
 function tap(d, c, k) {
   const now = L.today();
+  if (L.beforeStart(S, k, d)) return toast(`${clubName(k)} starts ${L.fmtDate(S.settings.clubs[k].opening.date)}. Change the start date in Settings → Clubs.`);
   const id = L.tickId(d, c, k);
   const prev = S.ticks.get(id) || null;
   const st = L.toggleState(S, bankHols, d, c, k, now);
@@ -310,9 +317,15 @@ function paySheet(k) {
       <div class="err" id="perr"></div>
       <button class="btn ${owe ? '' : 'primary'} block" type="submit">Save payment</button></form>
     <div class="list" style="margin-top:16px"><button class="li" style="width:100%;text-align:left" data-act="match" data-k="${k}"><span class="grow"><b>Set balance</b><div class="muted tiny">Enter the balance the school has now (credit or owed)</div></span><span class="muted">›</span></button></div>`);
-  const save = (p, note) => {
+  const save = (p, note, force) => {
     const d = $('#pd').value;
     if (!d) return ($('#perr').textContent = 'Pick a date.');
+    const start = S.settings.clubs[k].opening?.date;
+    if (start && d < start && !force) {
+      $('#perr').innerHTML = `That’s before this club’s start date (${L.fmtDate(start)}), so it wouldn’t count. <button type="button" class="btn sm" id="moveStart" style="margin-top:6px">Move start date to ${L.fmtDate(d)} and save</button>`;
+      $('#moveStart').onclick = () => { patch({ clubs: { [k]: { opening: { ...S.settings.clubs[k].opening, date: d } } } }); save(p, note, true); };
+      return;
+    }
     store.addEntry(key, { club: k, date: d, pence: p, type: 'pay', note: note || $('#pn').value.trim(), by: device(), at: Date.now() }).catch(syncErr);
     closeSheet(); toast(`${clubName(k)}: payment of ${L.money(p)} saved`);
   };
@@ -363,7 +376,7 @@ function statementSheet(k, m = L.monthKey(L.today())) {
       <div class="li"><span class="grow muted">${st.sessions.length} days</span><span class="amt">−${L.money(st.sessTotal)}</span></div>
       <div class="li"><span class="grow"><b>End of month</b></span><span class="amt ${close < 0 ? 'bad' : 'ok'}">${close < 0 ? 'Owe ' : 'Credit '}${L.money(close)}</span></div>
     </div>
-    <div class="btns"><button class="btn" data-act="st-share" data-k="${k}" data-m="${m}">Share as text</button><button class="btn" data-act="st-print" data-k="${k}" data-m="${m}">Save as PDF</button></div>`);
+    <div class="btns"><button class="btn primary" data-act="st-image" data-k="${k}" data-m="${m}">Share as image</button><button class="btn" data-act="st-share" data-k="${k}" data-m="${m}">Share as text</button><button class="btn wide" data-act="st-print" data-k="${k}" data-m="${m}">Print or save PDF</button></div>`);
 }
 
 function statementText(k, m) {
@@ -377,6 +390,43 @@ function statementText(k, m) {
   if (st.entries.length) { lines.push('', 'Payments:'); st.entries.forEach(e => lines.push(`${L.fmtDate(e.date)}  ${e.type === 'adj' ? 'Adjustment' : 'Payment'}${e.note ? ` (${e.note})` : ''}  ${sg(e.pence)}`)); }
   lines.push('', `Days: ${st.sessions.length} = ${L.money(st.sessTotal)}`, `End of month: ${st.closing < 0 ? 'owed ' : 'credit '}${L.money(st.closing)}`);
   return lines.join('\n');
+}
+
+// Draws the statement on a canvas and shares it as a PNG (works from the iPhone Home Screen app).
+async function shareStatementImage(k, m) {
+  const st = L.statement(S, k, m);
+  const rows = [['Balance at start of month', `${st.opening < 0 ? '−' : ''}${L.money(st.opening)}`, 0]];
+  if (st.openingIn) rows.push([`${L.fmtDate(st.openingIn.date)} · Opening balance`, `${st.openingIn.pence < 0 ? '−' : '+'}${L.money(st.openingIn.pence)}`, 0]);
+  st.sessions.forEach(x => rows.push([`${L.fmtDate(x.d)} · ${kidNames(x.kids)}`, `−${L.money(x.pence)}`, 0]));
+  st.entries.forEach(e => rows.push([`${L.fmtDate(e.date)} · ${e.type === 'adj' ? 'Adjustment' : 'Payment'}${e.note ? ` (${e.note})` : ''}`, `${e.pence < 0 ? '−' : '+'}${L.money(e.pence)}`, e.pence < 0 ? -1 : 1]));
+  rows.push([`${st.sessions.length} days attended`, `−${L.money(st.sessTotal)}`, 0]);
+  const W = 1080, P = 64, RH = 64, H = 300 + rows.length * RH + 200;
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const g = cv.getContext('2d'); const F = '-apple-system, "Segoe UI", Roboto, sans-serif';
+  g.fillStyle = '#ffffff'; g.fillRect(0, 0, W, H);
+  g.fillStyle = k === 'bf' ? '#f2a93b' : '#8f86f0'; g.fillRect(0, 0, W, 14);
+  g.fillStyle = '#111'; g.font = `700 52px ${F}`; g.fillText(clubName(k), P, 110);
+  g.fillStyle = '#555'; g.font = `400 34px ${F}`; g.fillText(`${L.fmtMonth(m)} · ${kidNames(kids().map(c => c.id))}`, P, 165);
+  let y = 250;
+  g.font = `400 32px ${F}`;
+  for (const [label, amt, tone] of rows) {
+    g.fillStyle = '#e6e6e6'; g.fillRect(P, y - 44, W - 2 * P, 2);
+    g.fillStyle = '#222'; g.textAlign = 'left'; g.fillText(label.length > 44 ? label.slice(0, 43) + '…' : label, P, y);
+    g.fillStyle = tone > 0 ? '#1d8a55' : tone < 0 ? '#c0392b' : '#222'; g.textAlign = 'right'; g.fillText(amt, W - P, y);
+    y += RH;
+  }
+  g.fillStyle = '#111'; g.fillRect(P, y - 44, W - 2 * P, 3);
+  g.font = `700 40px ${F}`; g.textAlign = 'left'; g.fillText('End of month', P, y + 14);
+  g.textAlign = 'right'; g.fillStyle = st.closing < 0 ? '#c0392b' : '#1d8a55';
+  g.fillText(`${st.closing < 0 ? 'Owed ' : 'Credit '}${L.money(st.closing)}`, W - P, y + 14);
+  g.fillStyle = '#999'; g.font = `400 24px ${F}`; g.textAlign = 'center';
+  g.fillText(`${APP} · v${VERSION} · © 2026 MB`, W / 2, H - 50);
+  const blob = await new Promise(r => cv.toBlob(r, 'image/png'));
+  const name = `${clubName(k).replace(/[^A-Za-z0-9 -]/g, '')} ${m}.png`;
+  const file = new File([blob], name, { type: 'image/png' });
+  if (navigator.canShare?.({ files: [file] })) return navigator.share({ files: [file], title: `${clubName(k)} statement` });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 
 function printStatement(k, m) {
@@ -410,15 +460,16 @@ function viewSettings() {
       <div class="field"><span>Opening balance (what the school held when you started)</span>
         <div class="two"><input type="date" data-set="op-date" data-k="${k}" value="${op.date}">
         <input inputmode="decimal" data-set="op-amt" data-k="${k}" value="${(Math.abs(op.pence) / 100).toFixed(2)}"></div>
-        <div class="seg" style="margin-top:6px"><button data-act="op-sign" data-k="${k}" data-v="1" class="${op.pence >= 0 ? 'sel' : ''}">In credit</button><button data-act="op-sign" data-k="${k}" data-v="-1" class="${op.pence < 0 ? 'sel' : ''}">I owed</button></div>
+        <div class="seg" style="margin-top:6px"><button data-act="op-sign" data-k="${k}" data-v="1" class="${L.isOwed(op) ? '' : 'sel'}">In credit</button><button data-act="op-sign" data-k="${k}" data-v="-1" class="${L.isOwed(op) ? 'sel' : ''}">I owed</button></div>
         <p class="muted tiny" style="margin:6px 2px 0">Sessions and payments before this date are ignored.</p></div>
       <label class="field"><span>Warn me when credit is below (£)</span><input inputmode="decimal" data-set="low" data-k="${k}" value="${((c.low ?? 0) / 100).toFixed(2)}"></label></div>`;
   }).join('');
   const days = ['M', 'T', 'W', 'T', 'F'];
+  const curPat = L.currentPattern(s);
   const pat = `<div class="card"><div class="pat"><span></span>${days.map(d => `<span class="h">${d}</span>`).join('')}
     ${s.children.flatMap(c => L.CLUBS.map(k => `<span class="small">${esc(c.name)} <span class="dot ${k}"></span></span>${days.map((_, i) =>
-      `<button class="t ${k} ${s.pattern?.[c.id]?.[k]?.[i] ? 'on' : ''}" data-act="pat" data-c="${c.id}" data-k="${k}" data-i="${i}">${s.pattern?.[c.id]?.[k]?.[i] ? '✓' : ''}</button>`).join('')}`)).join('')}
-    </div><p class="muted tiny" style="margin:8px 2px 0">Shown as dashed planned boxes on the calendar. They only count once you tap to confirm.</p></div>`;
+      `<button class="t ${k} ${curPat?.[c.id]?.[k]?.[i] ? 'on' : ''}" data-act="pat" data-c="${c.id}" data-k="${k}" data-i="${i}">${curPat?.[c.id]?.[k]?.[i] ? '✓' : ''}</button>`).join('')}`)).join('')}
+    </div><p class="muted tiny" style="margin:8px 2px 0">Shown as dashed planned boxes on the calendar. They only count once you tap to confirm. Changes apply from today onwards.</p></div>`;
   const hols = (s.holidays || []).slice().sort((a, b) => a.from.localeCompare(b.from));
   const holHtml = `<div class="card">${hols.length ? hols.map(h => `<div class="li"><div class="grow">${esc(h.label || 'Holiday')}<div class="muted tiny">${L.fmtDate(h.from)} – ${L.fmtDate(h.to)}</div></div>
       <button class="x" data-act="del-hol" data-id="${esc(h.id)}" aria-label="Remove">${ICON.x}</button></div>`).join('') : '<p class="muted small" style="margin:0 0 8px">No holidays added.</p>'}
@@ -448,7 +499,7 @@ function saveSetting(el) {
     case 'child': { const ch = s.children.map(c => ({ ...c })); ch[+el.dataset.i].name = v.trim() || ch[+el.dataset.i].name; return patch({ children: ch }); }
     case 'club-name': return patch({ clubs: { [k]: { name: v.trim() || L.CLUB_SHORT[k] } } });
     case 'op-date': if (v) return patch({ clubs: { [k]: { opening: { ...s.clubs[k].opening, date: v } } } }); return;
-    case 'op-amt': { const p = L.parsePounds(v); if (p === null) return toast('Enter an amount like 12.50'); const sign = (s.clubs[k].opening?.pence || 0) < 0 ? -1 : 1; return patch({ clubs: { [k]: { opening: { ...s.clubs[k].opening, pence: sign * p } } } }); }
+    case 'op-amt': { const p = L.parsePounds(v); if (p === null) return toast('Enter an amount like 12.50'); const sign = L.isOwed(s.clubs[k].opening) ? -1 : 1; return patch({ clubs: { [k]: { opening: { ...s.clubs[k].opening, pence: sign * p } } } }); }
     case 'low': { const p = L.parsePounds(v); if (p === null) return toast('Enter an amount like 5.00'); return patch({ clubs: { [k]: { low: p } } }); }
     case 'device': LS.set('cc.device', v.trim() || 'My phone'); return;
   }
@@ -591,14 +642,20 @@ document.addEventListener('click', async e => {
     case 'st-next': return statementSheet(k, L.nextMonth(a.dataset.m));
     case 'st-share': { const txt = statementText(k, a.dataset.m); if (navigator.share) { try { await navigator.share({ title: `${clubName(k)} statement`, text: txt }); } catch {} } else copy(txt); return; }
     case 'st-print': return printStatement(k, a.dataset.m);
+    case 'st-image': try { await shareStatementImage(k, a.dataset.m); } catch (err) { if (err?.name !== 'AbortError') toast('Couldn’t create the image.'); } return;
     case 'del-entry': { const en = S.entries.find(x => x.id === a.dataset.id); if (!en) return;
       return confirmSheet(`Delete this ${en.type === 'adj' ? 'adjustment' : 'payment'} of ${L.money(en.pence)} on ${L.fmtDate(en.date)}?`, 'Delete', () => store.delEntry(key, en.id)); }
     case 'add-price': return priceSheet(k);
     case 'edit-price': return priceSheet(k, a.dataset.from);
     case 'del-price': return confirmSheet('Remove this price? Sessions from that date will use the previous price.', 'Remove', () =>
       patch({ clubs: { [k]: { prices: S.settings.clubs[k].prices.filter(p => p.from !== a.dataset.from) } } }));
-    case 'op-sign': { const op = S.settings.clubs[k].opening; return patch({ clubs: { [k]: { opening: { ...op, pence: Math.abs(op.pence) * +a.dataset.v } } } }); }
-    case 'pat': { const p = JSON.parse(JSON.stringify(S.settings.pattern)); const arr = p[a.dataset.c][k]; arr[+a.dataset.i] = arr[+a.dataset.i] ? 0 : 1; return patch({ pattern: p }); }
+    case 'op-sign': { const op = S.settings.clubs[k].opening; const owed = a.dataset.v === '-1';
+      return patch({ clubs: { [k]: { opening: { ...op, owed, pence: Math.abs(op.pence || 0) * (owed ? -1 : 1) } } } }); }
+    case 'pat': {
+      const p = JSON.parse(JSON.stringify(L.currentPattern(S.settings)));
+      p[a.dataset.c] ??= {}; p[a.dataset.c][k] ??= [0, 0, 0, 0, 0];
+      const arr = p[a.dataset.c][k]; arr[+a.dataset.i] = arr[+a.dataset.i] ? 0 : 1;
+      return patch({ patterns: L.setPattern(S.settings, p) }); }
     case 'add-hol': return holSheet();
     case 'del-hol': return patch({ holidays: S.settings.holidays.filter(h => h.id !== a.dataset.id) });
     case 'forget': return confirmSheet('Forget this phone? You’ll need the family link and PIN to open the app here again. Your data stays safe.', 'Forget', () => {

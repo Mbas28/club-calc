@@ -65,13 +65,40 @@ export function holidayLabel(settings, bankHols, d) {
 export function toggleState(S, bankHols, d, c, k, now = today()) {
   const t = S.ticks.get(tickId(d, c, k));
   if (t) return t.on ? 'on' : t.plan ? (d < now ? 'missed' : 'ghost') : 'off';
-  const pat = S.settings.pattern?.[c]?.[k];
+  const pat = patternOn(S.settings, d)?.[c]?.[k];
   const wi = weekdayIdx(d);
   const club = S.settings.clubs[k];
   if (pat && wi >= 0 && pat[wi] && !holidayLabel(S.settings, bankHols, d) && d >= (club.opening?.date || '0000')) {
     return d < now ? 'missed' : 'ghost';
   }
   return 'none';
+}
+
+// Weekly pattern history: each change applies from the day it was made, never backwards.
+export function patternOn(settings, d) {
+  const hist = settings.patterns || [];
+  let p = null;
+  for (const h of hist) if (h.from <= d) p = h.p;
+  return p;
+}
+export function currentPattern(settings) {
+  const hist = settings.patterns || [];
+  return hist.length ? hist[hist.length - 1].p : (settings.pattern || {});
+}
+export function setPattern(settings, p, now = today()) {
+  const hist = [...(settings.patterns || [])].filter(h => h.from < now);
+  hist.push({ from: now, p });
+  return hist;
+}
+export const isOwed = op => op ? (op.owed ?? (op.pence < 0)) : false;
+export function beforeStart(S, k, d) { return d < (S.settings.clubs[k].opening?.date || '0000'); }
+export function hasActivity(S, k) {
+  return !!(S.settings.clubs[k].opening?.pence || entries(S, k).length || sessions(S, k).length);
+}
+export function initials(children) {
+  const first = children.map(c => (c.name || '?').slice(0, 1).toUpperCase());
+  const clash = new Set(first).size < first.length;
+  return Object.fromEntries(children.map((c, i) => [c.id, clash ? (c.name || '??').slice(0, 2) : first[i]]));
 }
 
 // Charges = one line per day per club: which children attended, and the price for that many.
@@ -139,7 +166,7 @@ export function defaultSettings(now = today()) {
     app: 'clubcalc', createdAt: Date.now(), lastBackup: null,
     children: [{ id: 'k', name: 'Kenda' }, { id: 'y', name: 'Yosef' }],
     clubs: { bf: club('Breakfast Club', 200, 300), as: club('After-school Club', 1000, 1800) }, pricing: 2,
-    pattern: { k: { bf: zero(), as: zero() }, y: { bf: zero(), as: zero() } },
+    patterns: [{ from: now, p: { k: { bf: zero(), as: zero() }, y: { bf: zero(), as: zero() } } }],
     holidays: [],
   };
 }
@@ -150,7 +177,14 @@ export const BANK_HOLS_FALLBACK = [
   '2027-01-01', '2027-03-26', '2027-03-29', '2027-05-03', '2027-05-31', '2027-08-30', '2027-12-27', '2027-12-28',
 ].map(date => ({ date }));
 
-// Upgrade older families (v1.0.0 priced per child) to one-child / both-children prices.
+// Upgrade older families: pattern history (v1.0.6) and one-child / both-children prices (v1.0.1).
+export function settingsUpgrade(settings, now = today()) {
+  const up = {};
+  if (!settings.patterns) up.patterns = [{ from: now, p: settings.pattern || {} }];
+  const pr = pricingUpgrade(settings);
+  if (pr) Object.assign(up, pr);
+  return Object.keys(up).length ? up : null;
+}
 export function pricingUpgrade(settings) {
   if (settings.pricing === 2) return null;
   const defaults = { bf: [200, 300], as: [1000, 1800] };
