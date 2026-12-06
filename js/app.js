@@ -3,7 +3,7 @@ import * as L from './logic.js';
 import * as C from './crypto.js';
 import { createStore } from './store.js';
 
-export const VERSION = '1.0.2';
+export const VERSION = '1.0.3';
 const APP = 'School Club Calculator';
 
 // ---------- helpers ----------
@@ -202,8 +202,8 @@ function viewCalendar() {
   const now = L.today();
   const chips = L.CLUBS.map(k => {
     const b = L.balance(S, k);
-    return `<div class="chip"><div class="lbl"><span class="dot ${k}"></span>${esc(L.CLUB_SHORT[k])}</div>
-      <div class="amt ${b < 0 ? 'bad' : ''}">${b < 0 ? '−' : ''}${L.money(b)}</div><div class="st">${balText(b)}</div></div>`;
+    return `<button class="chip" data-act="pay" data-k="${k}"><div class="lbl"><span class="dot ${k}"></span>${esc(L.CLUB_SHORT[k])}<span class="chip-pay">${b < 0 ? 'Settle' : '+ Pay'}</span></div>
+      <div class="amt ${b < 0 ? 'bad' : ''}">${b < 0 ? '−' : ''}${L.money(b)}</div><div class="st">${balText(b)}</div></button>`;
   }).join('');
   let banners = '';
   for (const k of L.CLUBS) {
@@ -276,7 +276,7 @@ function viewMoney() {
       <div class="row between"><h2>${esc(clubName(k))}</h2><span class="muted small">${priceTxt(c, now)}</span></div>
       <div class="big ${b < 0 ? 'bad' : ''}" style="margin-top:8px">${b < 0 ? '−' : ''}${L.money(b)}</div>
       <div class="small">${balText(b)} <span class="muted">· this month ${st.sessions.length} day${st.sessions.length === 1 ? '' : 's'} = ${L.money(st.sessTotal)}</span></div>
-      <div class="btns"><button class="btn primary" data-act="pay" data-k="${k}">Add payment</button>
+      <div class="btns"><button class="btn primary" data-act="pay" data-k="${k}">${b < 0 ? `Settle ${L.money(b)}` : 'Add payment'}</button>
         <button class="btn" data-act="statement" data-k="${k}">Statement</button>
         <button class="btn wide" data-act="match" data-k="${k}">Match school’s balance</button></div>
       ${recent.length ? `<div class="list">${recent.map(e => `<div class="li"><div class="grow"><div>${e.type === 'adj' ? 'Adjustment' : 'Payment'}${e.note ? ` · <span class="muted">${esc(e.note)}</span>` : ''}</div>
@@ -288,21 +288,32 @@ function viewMoney() {
 }
 
 function paySheet(k) {
-  sheet(`<h2>Add payment · ${esc(clubName(k))}</h2>
-    <form id="payF" style="margin-top:12px">
-      <label class="field"><span>Amount (£)</span><input id="pa" inputmode="decimal" placeholder="20.00" autocomplete="off"></label>
-      <div class="two"><label class="field"><span>Date paid</span><input id="pd" type="date" value="${L.today()}"></label>
+  const b = L.balance(S, k); const owe = b < 0 ? -b : 0;
+  const quick = [...(owe ? [['settle', owe]] : []), ['add', 1000], ['add', 2000], ['add', 5000]];
+  sheet(`<h2>${esc(clubName(k))}</h2>
+    <p class="small" style="margin:4px 0 12px">${b < 0 ? `<span class="bad">You owe ${L.money(b)}</span>` : `<span class="ok">${L.money(b)} in credit</span>`}</p>
+    ${owe ? `<button class="btn primary block" id="settleBtn" type="button">Settle ${L.money(owe)}</button>
+      <p class="muted tiny" style="margin:6px 2px 14px">Records a payment of exactly what you owe. Change the date below first if you paid earlier.</p>` : ''}
+    <form id="payF">
+      <label class="field"><span>${owe ? 'Or pay a different amount (£)' : 'Add credit or payment (£)'}</span><input id="pa" inputmode="decimal" placeholder="20.00" autocomplete="off"></label>
+      <div class="row wrap" style="gap:6px;margin:-2px 0 10px">${quick.filter(q => q[0] === 'add').map(q => `<button type="button" class="btn sm" data-q="${q[1]}">${L.money(q[1])}</button>`).join('')}</div>
+      <div class="two"><label class="field"><span>Date paid</span><input id="pd" type="date" value="${L.today()}" max="${L.today()}"></label>
       <label class="field"><span>Note (optional)</span><input id="pn" placeholder="ParentPay" autocomplete="off"></label></div>
       <div class="err" id="perr"></div>
-      <button class="btn primary block" type="submit">Save payment</button></form>`);
-  setTimeout(() => $('#pa')?.focus(), 250);
+      <button class="btn ${owe ? '' : 'primary'} block" type="submit">Save payment</button></form>`);
+  const save = (p, note) => {
+    const d = $('#pd').value;
+    if (!d) return ($('#perr').textContent = 'Pick a date.');
+    store.addEntry(key, { club: k, date: d, pence: p, type: 'pay', note: note || $('#pn').value.trim(), by: device(), at: Date.now() }).catch(syncErr);
+    closeSheet(); toast(`${clubName(k)}: payment of ${L.money(p)} saved`);
+  };
+  $('#payF').querySelectorAll('[data-q]').forEach(btn => btn.onclick = () => { $('#pa').value = (btn.dataset.q / 100).toFixed(2); });
+  if (owe) $('#settleBtn').onclick = () => save(owe, $('#pn').value.trim() || 'Settled');
   $('#payF').onsubmit = e => {
     e.preventDefault();
-    const p = L.parsePounds($('#pa').value); const d = $('#pd').value;
+    const p = L.parsePounds($('#pa').value);
     if (!p) return ($('#perr').textContent = 'Enter an amount like 20 or 20.50.');
-    if (!d) return ($('#perr').textContent = 'Pick a date.');
-    store.addEntry(key, { club: k, date: d, pence: p, type: 'pay', note: $('#pn').value.trim(), by: device(), at: Date.now() }).catch(syncErr);
-    closeSheet(); toast(`Payment of ${L.money(p)} saved`);
+    save(p);
   };
 }
 
@@ -524,7 +535,7 @@ function importBackup() {
 }
 
 // ---------- sheets, toast ----------
-function sheet(html) { const w = $('#sheet'); w.innerHTML = `<div class="sheet"><div class="grab"></div>${html}</div>`; w.hidden = false; }
+function sheet(html) { $('#toast').hidden = true; const w = $('#sheet'); w.innerHTML = `<div class="sheet"><div class="grab"></div>${html}</div>`; w.hidden = false; }
 function closeSheet() { const w = $('#sheet'); w.hidden = true; w.innerHTML = ''; }
 $('#sheet').addEventListener('click', e => { if (e.target.id === 'sheet') closeSheet(); });
 function confirmSheet(msg, label, fn, danger = true) {
