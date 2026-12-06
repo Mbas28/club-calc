@@ -3,7 +3,7 @@ import * as L from './logic.js';
 import * as C from './crypto.js';
 import { createStore } from './store.js';
 
-export const VERSION = '1.0.1';
+export const VERSION = '1.0.2';
 const APP = 'School Club Calculator';
 
 // ---------- helpers ----------
@@ -611,7 +611,7 @@ async function refreshBankHols() {
 // ---------- service worker / updates ----------
 function registerSW() {
   if (!('serviceWorker' in navigator) || location.protocol === 'file:') return;
-  navigator.serviceWorker.register('sw.js').then(reg => {
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
     const show = () => { if (reg.waiting && navigator.serviceWorker.controller) { $('#update').hidden = false; } };
     show();
     reg.addEventListener('updatefound', () => { const w = reg.installing; w?.addEventListener('statechange', () => { if (w.state === 'installed') show(); }); });
