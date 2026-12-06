@@ -7,4 +7,4 @@ Installable web app (PWA) for iPhone and Android, synced through Firebase Firest
 - `firestore.rules` holds the security rules to paste into Firebase.
 - Bump `VERSION` in `js/app.js` and `sw.js` with every release.
 
-v1.0.1 · © 2026 MB
+v1.0.2 · © 2026 MB
