@@ -97,8 +97,10 @@ export function hasActivity(S, k) {
 }
 export function initials(children) {
   const first = children.map(c => (c.name || '?').slice(0, 1).toUpperCase());
-  const clash = new Set(first).size < first.length;
-  return Object.fromEntries(children.map((c, i) => [c.id, clash ? (c.name || '??').slice(0, 2) : first[i]]));
+  if (new Set(first).size === first.length) return Object.fromEntries(children.map((c, i) => [c.id, first[i]]));
+  // Same first letter: use a number in the name if there is one ("Child 1" → C1), else two letters.
+  const two = children.map((c, i) => { const n = (c.name || '').match(/\d+/); return n ? first[i] + n[0] : (c.name || '??').slice(0, 2); });
+  return Object.fromEntries(children.map((c, i) => [c.id, two[i]]));
 }
 
 // Charges = one line per day per club: which children attended, and the price for that many.

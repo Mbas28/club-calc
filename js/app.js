@@ -3,8 +3,10 @@ import * as L from './logic.js';
 import * as C from './crypto.js';
 import { createStore } from './store.js';
 
-export const VERSION = '1.0.6';
+export const VERSION = '1.0.7';
 const APP = 'School Club Calculator';
+// Copyright years update themselves: 2026 until the year changes, then 2026–<this year>.
+const COPY = (y => y > 2026 ? `2026–${y}` : '2026')(new Date().getFullYear());
 
 // ---------- helpers ----------
 const $ = (s, r = document) => r.querySelector(s);
@@ -16,7 +18,7 @@ const LS = {
 };
 const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-const footer = () => `<div class="foot">${APP} · v${VERSION} · © 2026 MB</div>`;
+const footer = () => `<div class="foot">${APP} · v${VERSION} · © ${COPY} MB</div>`;
 const ICON = {
   left: '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>',
   right: '<svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg>',
@@ -420,7 +422,7 @@ async function shareStatementImage(k, m) {
   g.textAlign = 'right'; g.fillStyle = st.closing < 0 ? '#c0392b' : '#1d8a55';
   g.fillText(`${st.closing < 0 ? 'Owed ' : 'Credit '}${L.money(st.closing)}`, W - P, y + 14);
   g.fillStyle = '#999'; g.font = `400 24px ${F}`; g.textAlign = 'center';
-  g.fillText(`${APP} · v${VERSION} · © 2026 MB`, W / 2, H - 50);
+  g.fillText(`${APP} · v${VERSION} · © ${COPY} MB`, W / 2, H - 50);
   const blob = await new Promise(r => cv.toBlob(r, 'image/png'));
   const name = `${clubName(k).replace(/[^A-Za-z0-9 -]/g, '')} ${m}.png`;
   const file = new File([blob], name, { type: 'image/png' });
@@ -440,7 +442,7 @@ function printStatement(k, m) {
     ${st.sessions.map(s => `<tr><td>${L.fmtDate(s.d)}</td><td>${esc(kidNames(s.kids))}</td><td class="r">−${L.money(s.pence)}</td></tr>`).join('')}
     ${st.entries.map(e => `<tr><td>${L.fmtDate(e.date)}</td><td>${e.type === 'adj' ? 'Adjustment' : 'Payment'} ${esc(e.note || '')}</td><td class="r">${sg(e.pence)}</td></tr>`).join('')}
     <tr><th></th><th>End of month (${st.closing < 0 ? 'owed' : 'in credit'})</th><th class="r">${L.money(st.closing)}</th></tr></table>
-    <p style="font-size:9pt;color:#666">${APP} · v${VERSION} · © 2026 MB</p>`;
+    <p style="font-size:9pt;color:#666">${APP} · v${VERSION} · © ${COPY} MB</p>`;
   setTimeout(() => window.print(), 50);
 }
 
